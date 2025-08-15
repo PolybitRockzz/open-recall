@@ -1,0 +1,117 @@
+import threading
+from pathlib import Path
+import time
+from datetime import datetime
+from PIL import ImageGrab, Image, ImageDraw
+import pystray
+import sys
+
+class ScreenshotThread(threading.Thread):
+    def __init__(self, interval=10):
+        super().__init__()
+        self.interval = interval
+        self._running = True
+        self._paused = threading.Event()
+        self._paused.clear()
+        try:
+            self.storage_dir = Path.cwd()
+        except Exception:
+            self.storage_dir = Path('.')
+
+    def run(self):
+        while self._running:
+            if not self._paused.is_set():
+                self.take_screenshot()
+            time.sleep(self.interval)
+
+    def take_screenshot(self):
+        img = ImageGrab.grab()
+        timestamp = datetime.now().strftime('%Y%m%d_%H%M%S')
+        filename = f'{timestamp}.jpeg'
+        try:
+            dest = self.storage_dir / filename
+        except Exception:
+            dest = Path(filename)
+        img.save(str(dest))
+        print(f"Screenshot saved as {dest}")
+
+    def stop(self):
+        self._running = False
+
+    def pause(self):
+        self._paused.set()
+
+    def resume(self):
+        self._paused.clear()
+
+    def is_paused(self):
+        return self._paused.is_set()
+
+def create_image():
+    try:
+        from PIL import Image, ImageDraw
+        img = Image.open('assets/logo.png')
+        try:
+            resample = Image.Resampling.LANCZOS
+        except AttributeError:
+            resample = 1
+        img = img.resize((64, 64), resample)
+        return img
+    except Exception as e:
+        print(f"Error loading tray icon: {e}")
+        from PIL import Image, ImageDraw
+        img = Image.new('RGB', (64, 64), color=(0, 128, 255))
+        d = ImageDraw.Draw(img)
+        d.rectangle([16, 16, 48, 48], fill=(255, 255, 255))
+        return img
+
+def create_tray_icon(screenshot_thread):
+    """Create and return a pystray.Icon configured for the screenshot thread.
+
+    The caller is responsible for calling `icon.run()` (typically in a thread)
+    and calling `icon.stop()` when shutdown is desired.
+    """
+    pause_resume_state = {'paused': False}
+
+    def on_quit(icon, item):
+        screenshot_thread.stop()
+        try:
+            icon.stop()
+        except Exception:
+            pass
+
+    def on_pause_resume(icon, item):
+        if screenshot_thread.is_paused():
+            screenshot_thread.resume()
+            pause_resume_state['paused'] = False
+        else:
+            screenshot_thread.pause()
+            pause_resume_state['paused'] = True
+        try:
+            icon.update_menu()
+        except Exception:
+            pass
+
+    def pause_resume_text(item=None):
+        return "Resume" if screenshot_thread.is_paused() else "Pause"
+
+    class DynamicMenu(pystray.Menu):
+        def __init__(self):
+            super().__init__(
+                pystray.MenuItem(pause_resume_text, on_pause_resume),
+                pystray.MenuItem("Quit", on_quit)
+            )
+
+        def __call__(self, icon):
+            return [
+                pystray.MenuItem(pause_resume_text, on_pause_resume),
+                pystray.MenuItem("Quit", on_quit)
+            ]
+
+    icon = pystray.Icon(
+        "ScreenshotThread",
+        create_image(),
+        "Screenshot Thread",
+        menu=DynamicMenu()
+    )
+    return icon
