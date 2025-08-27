@@ -6,6 +6,9 @@ from PIL import ImageGrab, Image, ImageDraw
 import pystray
 import webbrowser
 import sys
+import json
+import ctypes
+from ctypes import wintypes
 
 class ScreenshotThread(threading.Thread):
     def __init__(self, interval=10):
@@ -18,14 +21,25 @@ class ScreenshotThread(threading.Thread):
             self.storage_dir = Path.cwd()
         except Exception:
             self.storage_dir = Path('.')
+        # last focused executable path observed (None until first screenshot)
+        self._last_exe = None
 
     def run(self):
         while self._running:
             if not self._paused.is_set():
-                self.take_screenshot()
+                current_exe = self.get_focused_executable()
+                # if no window is focused, don't take a screenshot and reset last_exe
+                if current_exe is None:
+                    self._last_exe = None
+                else:
+                    # take screenshot if this is the first one, or focused exe changed
+                    if self._last_exe is None or current_exe != self._last_exe:
+                        self.take_screenshot(current_exe)
+                        self._last_exe = current_exe
             time.sleep(self.interval)
 
-    def take_screenshot(self):
+    def take_screenshot(self, focused_exe=None):
+        # capture screenshot and record mapping to focused executable
         img = ImageGrab.grab()
         timestamp = datetime.now().strftime('%Y%m%d_%H%M%S')
         filename = f'{timestamp}.jpeg'
@@ -34,7 +48,23 @@ class ScreenshotThread(threading.Thread):
         except Exception:
             dest = Path(filename)
         img.save(str(dest))
-        print(f"Screenshot saved as {dest}")
+        exe = focused_exe if focused_exe is not None else self.get_focused_executable()
+        print(f"Screenshot saved as {dest} (focused exe: {exe})")
+        # append to index.json in parent directory (appdata/.open-recall/index.json)
+        try:
+            index_file = (self.storage_dir.parent) / 'index.json'
+            if index_file.exists():
+                with index_file.open('r', encoding='utf-8') as f:
+                    data = json.load(f)
+                    if not isinstance(data, list):
+                        data = []
+            else:
+                data = []
+            data.append({'file': str(dest.name), 'executable': exe})
+            with index_file.open('w', encoding='utf-8') as f:
+                json.dump(data, f, indent=2)
+        except Exception as e:
+            print(f"Failed to update index.json: {e}")
 
     def stop(self):
         self._running = False
@@ -47,6 +77,36 @@ class ScreenshotThread(threading.Thread):
 
     def is_paused(self):
         return self._paused.is_set()
+
+    def get_focused_executable(self):
+        """Return the full path to the executable owning the currently focused window on Windows.
+        Returns None on failure or non-Windows platforms.
+        """
+        try:
+            user32 = ctypes.windll.user32
+            kernel32 = ctypes.windll.kernel32
+            hwnd = user32.GetForegroundWindow()
+            if not hwnd:
+                return None
+            pid = wintypes.DWORD()
+            tid = user32.GetWindowThreadProcessId(hwnd, ctypes.byref(pid))
+            process_id = pid.value
+            # PROCESS_QUERY_LIMITED_INFORMATION = 0x1000
+            PROCESS_QUERY_LIMITED_INFORMATION = 0x1000
+            handle = kernel32.OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, False, process_id)
+            if not handle:
+                return None
+            # QueryFullProcessImageNameW
+            buffer_len = wintypes.DWORD(260)
+            buffer = ctypes.create_unicode_buffer(buffer_len.value)
+            success = kernel32.QueryFullProcessImageNameW(handle, 0, buffer, ctypes.byref(buffer_len))
+            exe = None
+            if success:
+                exe = buffer.value
+            kernel32.CloseHandle(handle)
+            return exe
+        except Exception:
+            return None
 
 def create_image():
     try:
