@@ -4,6 +4,7 @@ import time
 from datetime import datetime
 from PIL import ImageGrab, Image, ImageDraw
 import pystray
+import webbrowser
 import sys
 
 class ScreenshotThread(threading.Thread):
@@ -65,7 +66,7 @@ def create_image():
         d.rectangle([16, 16, 48, 48], fill=(255, 255, 255))
         return img
 
-def create_tray_icon(screenshot_thread):
+def create_tray_icon(screenshot_thread, server_url: str = "http://127.0.0.1:8000"):
     """Create and return a pystray.Icon configured for the screenshot thread.
 
     The caller is responsible for calling `icon.run()` (typically in a thread)
@@ -79,6 +80,12 @@ def create_tray_icon(screenshot_thread):
             icon.stop()
         except Exception:
             pass
+
+    def on_recall(icon, item):
+        try:
+            webbrowser.open_new_tab(server_url)
+        except Exception as e:
+            print(f"Failed to open browser to {server_url}: {e}")
 
     def on_pause_resume(icon, item):
         if screenshot_thread.is_paused():
@@ -98,12 +105,14 @@ def create_tray_icon(screenshot_thread):
     class DynamicMenu(pystray.Menu):
         def __init__(self):
             super().__init__(
+                pystray.MenuItem("Recall", on_recall),
                 pystray.MenuItem(pause_resume_text, on_pause_resume),
                 pystray.MenuItem("Quit", on_quit)
             )
 
         def __call__(self, icon):
             return [
+                pystray.MenuItem("Recall", on_recall),
                 pystray.MenuItem(pause_resume_text, on_pause_resume),
                 pystray.MenuItem("Quit", on_quit)
             ]

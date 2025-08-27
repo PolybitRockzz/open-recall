@@ -20,7 +20,7 @@ if __name__ == "__main__":
 
     server_thread = start_server_in_thread()
 
-    icon = create_tray_icon(screenshot_thread)
+    icon = create_tray_icon(screenshot_thread, server_url="http://127.0.0.1:8000")
     tray_thread = threading.Thread(target=icon.run, daemon=True)
     tray_thread.start()
 
